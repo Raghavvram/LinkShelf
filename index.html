@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linkshelf</title>
+<style>
+:root{--bg:#0d0f14;--panel:#161a22;--line:#262c38;--text:#eef1f7;--muted:#8b94a7;--accent:#8ccfff}
+:root[data-theme=light]{--bg:#f4f6fa;--panel:#fff;--line:#e1e5ee;--text:#161a22;--muted:#667085;--accent:#1769c2}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+main{max-width:1200px;margin:auto;padding:32px 20px 80px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:24px}
+h1{font-size:26px;letter-spacing:-.02em}h1 small{font-size:13px;color:var(--muted);font-weight:500;margin-left:10px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 13px}
+button:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tools,.bar{display:flex;gap:8px;flex-wrap:wrap}
+input{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.bar{margin-bottom:28px}#url{flex:3 1 280px}#search{flex:1 1 180px}
+.primary{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600;border-radius:12px;padding:0 20px;min-height:46px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden;transition:.2s;cursor:pointer}
+.card:hover{transform:translateY(-4px);border-color:var(--accent);box-shadow:0 16px 36px #0005}
+.view{position:relative;display:block;aspect-ratio:16/10;overflow:hidden;background:linear-gradient(135deg,#243047,#171b25)}
+.view img.shot{width:100%;height:100%;object-fit:cover;object-position:top}
+.view iframe{position:absolute;top:0;left:0;width:1280px;height:800px;border:0;transform-origin:0 0;pointer-events:none;background:#fff}
+.body{padding:14px 16px}
+.name{width:100%;background:transparent;border:1px solid transparent;border-radius:8px;padding:3px 6px;margin-left:-6px;font-weight:600;font-size:16px;color:var(--accent);text-overflow:ellipsis}
+.name:hover{border-color:var(--line)}.name:focus{border-color:var(--accent);color:var(--text)}
+.domain{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin-top:6px;overflow-wrap:anywhere}
+.domain img{width:16px;height:16px;border-radius:4px}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding:9px 12px 9px 16px;color:var(--muted);font-size:12px}
+.foot button{padding:3px 9px;font-size:12px;background:transparent}
+.empty{text-align:center;color:var(--muted);padding:80px 20px;border:1px dashed var(--line);border-radius:18px}
+#msg{color:var(--muted);min-height:22px;margin:-20px 0 12px;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Linkshelf<small id="count"></small></h1>
+    <div class="tools">
+      <button id="theme">Theme</button>
+      <button id="export">Export</button>
+      <button id="import">Import</button>
+      <input id="file" type="file" accept="application/json" hidden>
+    </div>
+  </header>
+  <form class="bar" id="form">
+    <input id="url" placeholder="Paste a link and press Enter" autocomplete="off" aria-label="Link URL">
+    <button class="primary">+ Add link</button>
+    <input id="search" type="search" placeholder="Search" aria-label="Search links">
+  </form>
+  <div id="msg" role="status"></div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'linkshelf.v1';
+const store = {
+  get(k){ try { return localStorage.getItem(k) } catch { return null } },
+  set(k,v){ try { localStorage.setItem(k,v); return true } catch { return false } }
+};
+const normalize = s => {
+  try {
+    s = String(s).trim();
+    if (!s || /\s/.test(s)) return null;
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://' + s);
+    return /^https?:$/.test(u.protocol) && (u.hostname.includes('.') || u.hostname === 'localhost') ? u.href : null;
+  } catch { return null }
+};
+const host = u => new URL(u).hostname.replace(/^www\./,'');
+const clean = list => (Array.isArray(list) ? list : []).filter(x => x && normalize(x.url)).map(x => ({
+  id: crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random(),
+  url: normalize(x.url), name: String(x.name || host(normalize(x.url))),
+  shot: normalize(x.shot || '') || '', live: !!x.live, edited: !!x.edited, added: Number(x.added) || Date.now()
+}));
+let links = [];
+try { links = clean(JSON.parse(store.get(KEY))) } catch {}
+
+const say = t => $('msg').textContent = t;
+const save = () => { if (!store.set(KEY, JSON.stringify(links))) say('Could not save in this browser. Use Export to keep a copy.') };
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n };
+const fallbackShot = u => 'https://image.thum.io/get/width/900/crop/563/' + u;
+const sizer = new ResizeObserver(es => es.forEach(e => {
+  const f = e.target.querySelector('iframe');
+  if (f) f.style.transform = `scale(${e.contentRect.width / 1280})`;
+}));
+
+function card(link){
+  const view = el('a', {className:'view', href:link.url, target:'_blank', rel:'noopener noreferrer', ariaLabel:'Open ' + link.name});
+  if (link.live) {
+    const f = el('iframe', {loading:'lazy', title:link.name, tabIndex:-1});
+    const own = new URL(link.url).origin === location.origin;
+    f.setAttribute('sandbox', own ? 'allow-scripts' : 'allow-scripts allow-same-origin');
+    f.src = link.url;
+    view.append(f);
+  } else {
+    const img = el('img', {className:'shot', loading:'lazy', alt:'', src:link.shot || fallbackShot(link.url)});
+    img.onerror = () => { if (img.src !== fallbackShot(link.url)) img.src = fallbackShot(link.url); else img.remove() };
+    view.append(img);
+  }
+  sizer.observe(view);
+
+  const name = el('input', {className:'name', value:link.name, ariaLabel:'Card name', title:'Click to rename'});
+  name.onchange = () => {
+    link.name = name.value.trim() || host(link.url);
+    name.value = link.name; link.edited = true; save();
+  };
+  name.onkeydown = e => { if (e.key === 'Enter') name.blur() };
+
+  const icon = el('img', {alt:'', src:'https://www.google.com/s2/favicons?sz=64&domain=' + host(link.url)});
+  const mode = el('button', {type:'button', textContent: link.live ? 'Show screenshot' : 'Show live'});
+  mode.onclick = () => { link.live = !link.live; save(); render() };
+  const del = el('button', {type:'button', textContent:'Delete'});
+  del.onclick = () => { if (confirm(`Delete "${link.name}"?`)) { links = links.filter(l => l !== link); save(); render() } };
+
+  const node = el('article', {className:'card'}, view,
+    el('div', {className:'body'}, name, el('div', {className:'domain'}, icon, host(link.url))),
+    el('div', {className:'foot'},
+      el('span', {textContent: new Date(link.added).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}),
+      el('span', {className:'tools'}, mode, del)));
+  node.onclick = e => { if (!e.target.closest('a,input,button')) window.open(link.url, '_blank', 'noopener') };
+  return node;
+}
+
+function render(){
+  const q = $('search').value.toLowerCase();
+  const shown = links.filter(l => (l.name + ' ' + l.url).toLowerCase().includes(q));
+  sizer.disconnect();
+  $('grid').replaceChildren(...shown.map(card));
+  $('count').textContent = links.length + (links.length === 1 ? ' link' : ' links');
+  $('empty').hidden = shown.length > 0;
+  $('empty').textContent = links.length ? 'No links match your search.' : 'Your shelf is empty. Paste a link above to create your first card.';
+}
+
+async function fetchMeta(link){
+  try {
+    const r = await fetch('https://api.microlink.io/?screenshot=true&url=' + encodeURIComponent(link.url));
+    const j = await r.json();
+    if (j.status !== 'success') throw new Error();
+    if (!links.includes(link)) return;
+    if (!link.edited && j.data.title) link.name = j.data.title;
+    link.shot = j.data.screenshot?.url || j.data.image?.url || '';
+    say('');
+    save();
+    // don't redraw while the user is typing a name
+    if (!document.activeElement?.classList.contains('name')) render();
+  } catch { say('Page details are unavailable right now. You can rename the card yourself.') }
+}
+
+function add(raw){
+  const url = normalize(raw);
+  if (!url) return say('That does not look like a valid web link.');
+  if (links.some(l => l.url === url)) return say('That link is already on your shelf.');
+  const link = clean([{url}])[0];
+  links.unshift(link); $('url').value = ''; $('search').value = '';
+  say('Fetching page details…'); save(); render(); fetchMeta(link);
+}
+
+$('form').onsubmit = e => { e.preventDefault(); add($('url').value) };
+$('search').oninput = render;
+$('search').onkeydown = e => { if (e.key === 'Enter') e.preventDefault() };
+document.addEventListener('paste', e => {
+  if (e.target.closest?.('input,textarea')) return;
+  const t = e.clipboardData.getData('text');
+  if (normalize(t)) add(t);
+});
+const theme = t => { document.documentElement.dataset.theme = t; store.set(KEY + '.theme', t) };
+theme(store.get(KEY + '.theme') || 'dark');
+$('theme').onclick = () => theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+$('export').onclick = () => {
+  const a = el('a', {href:URL.createObjectURL(new Blob([JSON.stringify(links,null,2)],{type:'application/json'})), download:'linkshelf.json'});
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  try {
+    const have = new Set(links.map(l => l.url));
+    const fresh = clean(JSON.parse(await e.target.files[0].text())).filter(l => !have.has(l.url) && have.add(l.url));
+    links.push(...fresh); save(); render(); say(`Imported ${fresh.length} link(s).`);
+  } catch { say('That file is not a valid Linkshelf export.') }
+  e.target.value = '';
+};
+render();
+</script>
+</body>
+</html>
