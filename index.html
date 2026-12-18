@@ -149,7 +149,6 @@ async function fetchMeta(link){
     link.shot = j.data.screenshot?.url || j.data.image?.url || '';
     say('');
     save();
-    // don't redraw while the user is typing a name
     if (!document.activeElement?.classList.contains('name')) render();
   } catch { say('Page details are unavailable right now. You can rename the card yourself.') }
 }
@@ -187,7 +186,17 @@ $('file').onchange = async e => {
   } catch { say('That file is not a valid Linkshelf export.') }
   e.target.value = '';
 };
-render();
+
+(async function bootstrap() {
+  render();
+  if (!links.length) {
+    const res = await fetch('./linkshelf.json');
+    if (res.ok) {
+      links = clean(await res.json());
+      save(); render();
+    }
+  }
+})();
 </script>
 </body>
 </html>
